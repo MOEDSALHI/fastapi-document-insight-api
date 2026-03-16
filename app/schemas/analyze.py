@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class AnalyzeRequest(BaseModel):
@@ -11,6 +11,14 @@ class AnalyzeRequest(BaseModel):
         default="fr",
         description="Document language, for example: fr or en",
     )
+
+    @field_validator("text")
+    @classmethod
+    def validate_text_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Text must not be blank.")
+        return cleaned
 
 
 class AnalyzeResponse(BaseModel):

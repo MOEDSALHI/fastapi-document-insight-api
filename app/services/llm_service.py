@@ -1,9 +1,13 @@
 import json
+import logging
 from pathlib import Path
 
-from openai import OpenAI
+from openai import APITimeoutError, AuthenticationError, OpenAI, RateLimitError
 
 from app.core.config import settings
+from app.core.exceptions import LLMConnectionError, LLMResponseFormatError
+
+logger = logging.getLogger(__name__)
 
 
 class LLMService:
@@ -47,13 +51,36 @@ class LLMService:
             language=language,
         )
 
-        response = self.client.responses.create(
-            model=self.model,
-            input=prompt,
-        )
+        try:
+            response = self.client.responses.create(
+                model=self.model,
+                input=prompt,
+            )
+        except AuthenticationError as exc:
+            logger.exception("OpenAI authentication failed.")
+            raise LLMConnectionError("Invalid OpenAI API key.") from exc
+        except RateLimitError as exc:
+            logger.exception("OpenAI quota or rate limit exceeded.")
+            raise LLMConnectionError("OpenAI quota exceeded or rate limited.") from exc
+        except APITimeoutError as exc:
+            logger.exception("OpenAI request timed out.")
+            raise LLMConnectionError("OpenAI request timed out.") from exc
+        except Exception as exc:
+            logger.exception("Unexpected OpenAI error.")
+            raise LLMConnectionError("Unexpected error while calling OpenAI.") from exc
 
         raw_output = response.output_text
-        print(f"raw_output:\n{raw_output}")
+        logger.info("LLM raw output received.")
+
+        if not raw_output or not raw_output.strip():
+            raise LLMResponseFormatError("LLM returned an empty response.")
 
         cleaned_output = self._extract_json_content(raw_output)
-        return json.loads(cleaned_output)
+
+        try:
+            parsed = json.loads(cleaned_output)
+        except json.JSONDecodeError as exc:
+            logger.exception("Failed to decode LLM JSON output.")
+            raise LLMResponseFormatError("LLM did not return valid JSON.") from exc
+
+        return parsed
